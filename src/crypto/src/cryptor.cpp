@@ -313,6 +313,27 @@ void Cryptor::lwe_add(const std::vector<LWECipher> &ilwe_1, const std::vector<LW
     return;
 }
 
+void Cryptor::lwe_add_inplace(LWECipher &lwe_1, LWECipher &lwe_2, const uint64_t &Q) 
+{
+    Modulus mod_Q(Q);
+    if (lwe_1.size() != lwe_2.size())
+    {
+        throw std::invalid_argument("Input LWE ciphertexts must have the same size for in-place addition.");
+    }
+
+    for (size_t i = 0; i < lwe_1.size(); ++i)
+    {
+        lwe_1[i] = util::add_uint_mod(lwe_1[i], lwe_2[i], mod_Q);
+    }
+}
+
+void Cryptor::lwe_init_zero(LWECipher &lwe) const
+{
+    // Resizes the vector to the LWE dimension (n+1) and fills it with 0.
+    // Based on other functions, RLWEParamsLittle seems to define the standard LWE dimension in this codebase.
+    lwe.assign(seal::RLWEParamsLittle::poly_modulus_degree + 1, 0);
+}
+
 void Cryptor::kswitch_little(const RLWECipher &ilwe, RLWECipher &olwe) const
 {
     // This is a DEBUG funtion
@@ -2362,6 +2383,71 @@ void Cryptor::construct_lwe_XOR(const uint64_t &bit, const uint64_t &Q, std::vec
     // DEBUG
     uint64_t manual_result = 0;
     lwe_manual_decrypt(vec_lwe[index], manual_result, true, Q, 65537);
+    return;
+}
+
+void Cryptor::construct_lwe_conv(const std::vector<uint64_t> &input_values, const uint64_t &Q, std::vector<LWECipher> &vec_lwe) const
+{   
+    util::print_example_banner("Construct LWE Conv");
+
+    if (input_values.empty()) {
+        throw std::invalid_argument("Input values vector cannot be empty");
+    }
+
+    // Time counter
+    std::chrono::high_resolution_clock::time_point time_start, time_end;
+    std::chrono::microseconds time_diff;
+
+    time_start = std::chrono::high_resolution_clock::now();
+    
+    // Resize output vector to match input size
+    vec_lwe.resize(input_values.size());
+    
+    // Create a plaintext with the specific value
+    seal::Plaintext ptxt_single(seal::RLWEParamsLittle::poly_modulus_degree);
+    
+    for(int i = 0; i < seal::RLWEParamsLittle::poly_modulus_degree; i++){
+        if(i< static_cast<int>(input_values.size())){
+            ptxt_single.data()[i] = input_values[i];
+        }
+        else{
+            ptxt_single.data()[i] = 0;
+        }
+    }
+    
+    // Encrypt the plaintext
+    seal::RLWECipher ctxt_single;
+    encrypt(ptxt_single, ctxt_single, seal::ParamSet::RLWELittle);
+    
+    // Mod switch to last level
+    rlwe_evaluator_little_->mod_switch_to_inplace(ctxt_single, rlwe_context_little_->last_parms_id());
+        
+    for(int i=0; i<static_cast<int>(input_values.size()); i++){
+        SampleExtract(ctxt_single, vec_lwe[i], i, false, seal::ParamSet::LWE);
+        ModSwitchLWE(vec_lwe[i], 65537, Q, vec_lwe[i]);
+    }
+
+    // Mod switch to the target modulus Q
+    
+    time_end = std::chrono::high_resolution_clock::now();
+    time_diff = std::chrono::duration_cast<std::chrono::microseconds>(time_end - time_start);
+    std::cout << "LWE Conv construction completed for " << input_values.size() 
+              << " values [" << time_diff.count() << " microseconds]" << std::endl;
+    
+    // DEBUG: Verify first and last ciphertexts
+    if (!vec_lwe.empty()) {
+        uint64_t manual_result = 0;
+        lwe_manual_decrypt(vec_lwe[0], manual_result, true, Q, 65537);
+        std::cout << "First value verification - Expected: " << input_values[0] 
+                  << ", Decrypted: " << manual_result << std::endl;
+        
+        if (vec_lwe.size() > 1) {
+            lwe_manual_decrypt(vec_lwe[vec_lwe.size()-1], manual_result, true, Q, 65537);
+            std::cout << "Last value verification - Expected: " << input_values[input_values.size()-1] 
+                      << ", Decrypted: " << manual_result << std::endl;
+        }
+    }
+    
     return;
 }
 
@@ -12878,6 +12964,17 @@ void Cryptor::LWEMultScalar(const LWECipher &ilwe, uint64_t scalar, LWECipher &o
     }
     return;
 }
+
+void Cryptor::lwe_mult(const LWECipher &ilwe, uint64_t scalar,LWECipher &olwe, const uint64_t &Q){
+    Modulus mod_Q(Q);
+
+    for (size_t i = 0; i < ilwe.size(); ++i)
+    {
+        olwe[i] = seal::util::multiply_uint_mod(ilwe[i], scalar, mod_Q);
+    }
+
+}
+
 
 namespace util
 {

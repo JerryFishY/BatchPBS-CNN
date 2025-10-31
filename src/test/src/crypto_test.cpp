@@ -1830,3 +1830,173 @@ void decrypt_test(seal::Cryptor cryptor)
     return;
 }
 
+void HomoConvTest(seal::Cryptor cryptor)
+{
+    seal::util::print_example_banner("HomoConv2D Test");
+
+    // 1. Parameters
+    const size_t input_h = 5;
+    const size_t input_w = 5;
+    const size_t kernel_h = 3;
+    const size_t kernel_w = 3;
+    const size_t stride = 1;
+    const size_t output_h = (input_h - kernel_h) / stride + 1;
+    const size_t output_w = (input_w - kernel_w) / stride + 1;
+
+    const uint64_t Q = seal::RLWEParamsLittle::plain_modulus;
+    const uint64_t Delta = std::round((double)Q / (double)512);
+
+    std::cout << "Input dimensions: " << input_h << "x" << input_w << std::endl;
+    std::cout << "Kernel dimensions: " << kernel_h << "x" << kernel_w << std::endl;
+    std::cout << "Output dimensions: " << output_h << "x" << output_w << std::endl;
+    std::cout << "LWE Modulus Q: " << Q << std::endl;
+    std::cout << "Delta: " << Delta << std::endl;
+
+    // 2. Create input matrix and encrypt it
+    std::vector<uint64_t> input_matrix(input_h * input_w);
+    std::vector<uint64_t> input_matrix_ptxt(input_h * input_w);
+    std::vector<seal::LWECipher> input_cts(input_h * input_w);
+
+    std::cout << "\nInput Matrix:" << std::endl;
+    for (size_t i = 0; i < input_h; ++i) {
+        for (size_t j = 0; j < input_w; ++j) {
+            // Create a simple test pattern
+            input_matrix[i * input_w + j] = (i * input_w + j) % 7;
+            input_matrix_ptxt[i * input_w + j] = input_matrix[i * input_w + j] * Delta;
+            std::cout << input_matrix[i * input_w + j] << " ";
+        }
+    }
+    // Encrypt each element
+    cryptor.construct_lwe_conv(input_matrix_ptxt, Q, input_cts);
+
+    // 3. Define expected kernel (matches the hardcoded one in HomoConv)
+    std::vector<std::vector<uint64_t>> kernel(kernel_h, std::vector<uint64_t>(kernel_w));
+    std::cout << "\nKernel:" << std::endl;
+    for (size_t i = 0; i < kernel_h; ++i) {
+        for (size_t j = 0; j < kernel_w; ++j) {
+            kernel[i][j] = (i + j) % 2;
+            std::cout << kernel[i][j] << " ";
+        }
+        std::cout << std::endl;
+    }
+    std::cout<<"input cts size"<<input_cts.size()<<std::endl;
+    std::cout<<"input cts lwe size"<<input_cts[0].size()<<std::endl;
+    // 4. Perform homomorphic convolution
+    std::vector<seal::LWECipher> output_cts;
+    HomoConv(input_cts, output_cts, cryptor, input_h, input_w, kernel_h, kernel_w, stride, kernel);
+
+    // 5. Compute expected plaintext result
+    std::vector<uint64_t> expected_output(output_h * output_w, 0);
+    std::cout << "\nExpected Plaintext Output:" << std::endl;
+    for (size_t i = 0; i < output_h; ++i) {
+        for (size_t j = 0; j < output_w; ++j) {
+            for (size_t ki = 0; ki < kernel_h; ++ki) {
+                for (size_t kj = 0; kj < kernel_w; ++kj) {
+                    expected_output[i * output_w + j] += 
+                        input_matrix[(i * stride + ki) * input_w + (j * stride + kj)] * kernel[ki][kj];
+                }
+            }
+            std::cout << expected_output[i * output_w + j] << " ";
+        }
+        std::cout << std::endl;
+    }
+
+    // 6. Decrypt and verify the homomorphic result
+    std::cout << "\nDecrypted Homomorphic Output:" << std::endl;
+    std::cout << "Output size"<< output_cts.size()<<std::endl;
+    std::cout << "LWE size"<< output_cts[0].size()<<std::endl;
+    bool all_correct = true;
+    for (size_t i = 0; i < output_h; ++i) {
+        for (size_t j = 0; j < output_w; ++j) {
+            uint64_t message_debug = 0;
+            cryptor.lwe_manual_decrypt(output_cts[i * output_w + j], message_debug, true, Q, 65537);
+            uint64_t decrypted_val = std::round((double)message_debug / (double)Delta);
+            std::cout << "decrypted val" <<decrypted_val << " ";
+            std::cout << "expected val" << expected_output[i * output_w + j] << " \n";
+
+            // Check if result matches expected
+            if (decrypted_val != expected_output[i * output_w + j]) {
+                all_correct = false;
+            }
+        }
+        std::cout << std::endl;
+    }
+
+    // 7. Print test result
+    std::cout << "\nTest Result: " << (all_correct ? "PASSED" : "FAILED") << std::endl;
+    if (!all_correct) {
+        std::cout << "Some decrypted values do not match expected results." << std::endl;
+    }
+
+    return;
+}
+
+void HomoRelu(std::vector<seal::LWECipher> &input, std::vector<seal::LWECipher> &output, seal::Cryptor cryptor)
+{
+    // The modulus Q for LWE operations.
+    uint64_t Q = seal::RLWEParamsLittle::plain_modulus;
+
+    // Define the ReLU function to be applied via Programmable Bootstrapping (PBS).
+    // This lambda function decodes the plaintext, applies ReLU, and re-encodes it.
+    auto dram_relu = [](int x, int t) -> int {
+        size_t bias = 7;
+        // Extracts the 8-bit value from the upper bits of x.
+        // This assumes the plaintext is encoded in the most significant bits.
+        uint8_t value = std::round(static_cast<double>(x) / 128.0);
+
+        // Apply the ReLU logic: values in [0, 127] are kept, and [128, 255] (negative numbers in 2's complement) become 0.
+        uint8_t result = (value < 128) ? value : 0;
+
+        // Shift the result back to the upper bits to re-encode.
+        return result << bias;
+    };
+    seal::util::DRaMOp dramOp_relu(dram_relu, "ReLU");
+
+    // Use Batch_Customize to apply the ReLU function to the entire vector of LWE ciphertexts.
+    cryptor.Batch_Customize(Q, input, output, dramOp_relu);
+}
+
+void HomoConv(std::vector<seal::LWECipher> &input, std::vector<seal::LWECipher> &output, seal::Cryptor cryptor, size_t input_h = 5, size_t input_w = 5, size_t kernel_h = 3, size_t kernel_w = 3, size_t stride = 1, std::vector<std::vector<uint64_t>> kernel = {{1,2,3},{4,5,6},{7,8,9}})
+{   
+    std::cout<<"HomoConv"<<std::endl;
+    // The modulus Q for LWE operations.
+    uint64_t Q = seal::RLWEParamsLittle::plain_modulus;
+ 
+    // 1. Parameters 
+    const size_t output_h = (input_h - kernel_h) / stride + 1;
+    const size_t output_w = (input_w - kernel_w) / stride + 1;
+
+    if (input.size() != input_h * input_w) {
+        throw std::invalid_argument("Input vector size does not match the expected input dimensions.");
+    }
+
+    // 2. Homomorphic Convolution
+
+    for (size_t i = 0; i < output_h; ++i) {
+        for (size_t j = 0; j < output_w; ++j) {
+            // Accumulator for the sum, initialized to an encryption of 0
+            seal::LWECipher accumulator_ct;
+            cryptor.lwe_init_zero(accumulator_ct);
+            std::cout<<"lwe init zero finish"<<std::endl;
+            // Apply kernel
+            for (size_t ki = 0; ki < kernel_h; ++ki) {
+                for (size_t kj = 0; kj < kernel_w; ++kj) {
+                    size_t input_row = i * stride + ki;
+                    size_t input_col = j * stride + kj;
+                    const auto& input_ct = input[input_row * input_w + input_col];
+                    uint64_t weight = kernel[ki][kj];
+
+                    seal::LWECipher scaled_ct;
+                    cryptor.lwe_init_zero(scaled_ct);
+                    cryptor.lwe_mult(input_ct, weight, scaled_ct, Q);
+                    cryptor.lwe_add_inplace(accumulator_ct, scaled_ct, Q);
+                }
+            }
+            std::cout<<"compute finish\n";
+            output.push_back(accumulator_ct);
+
+            std::cout<<"output size"<< output.size()<<std::endl;
+            std::cout<<"LWE size"<< output[0].size()<<std::endl;
+        }
+    }
+}

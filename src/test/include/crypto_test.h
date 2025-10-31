@@ -15,6 +15,13 @@ void HomoFloorTest(seal::Cryptor cryptor);
 
 void HomoSignTest(seal::Cryptor cryptor);
 
+void HomoConvTest(seal::Cryptor cryptor);
+
+void HomoRelu(std::vector<seal::LWECipher> &input, std::vector<seal::LWECipher> &output, seal::Cryptor cryptor);
+
+void HomoConv(std::vector<seal::LWECipher> &input, std::vector<seal::LWECipher> &output, seal::Cryptor cryptor,size_t input_h, size_t input_w, size_t kernel_h, size_t kernel_w, size_t stride,std::vector<std::vector<uint64_t>> kernel);
+
+
 void HomoAESTest(seal::Cryptor cryptor);
 
 void ReLUtest(seal::Cryptor cryptor);

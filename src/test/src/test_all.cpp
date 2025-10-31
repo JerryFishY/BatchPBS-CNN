@@ -26,7 +26,7 @@ int main(void)
 
     // HomoFloorTest(cryptor);
 
-    HomoSignTest(cryptor);
+    HomoConvTest(cryptor);
 
     // BatchPBStest(cryptor);
 

@@ -83,6 +83,8 @@ class Cryptor
     // lwe vector ciphertext addition
     void lwe_add(const std::vector<LWECipher> &ilwe_1, const std::vector<LWECipher> &ilwe_2, const uint64_t &Q, std::vector<LWECipher> &olwe) const;
 
+    void lwe_mult(const LWECipher &ilwe, uint64_t scalar,LWECipher &olwe, const uint64_t &Q);
+
     // LWE copy function
     void lwe_copy(const std::vector<LWECipher> &lwe1, std::vector<LWECipher> &lwe2) const;
 
@@ -103,6 +105,8 @@ class Cryptor
 
     // construct LWE for HomoFloor and HomoSign
     void construct_lwe_sign(const uint64_t &bit, const uint64_t &Q, std::vector<LWECipher> &vec_lwe) const;
+    // Construct LWE for HomoConv
+    void construct_lwe_conv(const std::vector<uint64_t> &input_values, const uint64_t &Q, std::vector<LWECipher> &vec_lwe) const;
     // LWE vector all encrypt bit
     void construct_lwe_XOR(const uint64_t &bit, const uint64_t &Q, std::vector<LWECipher> &vec_lwe) const;
     // LWE vector encrypt 1~16
@@ -111,7 +115,13 @@ class Cryptor
     // mod LWE from Q to q
     void lwe_mod_q(const std::vector<LWECipher> &lwe_Q, std::vector<LWECipher> &lwe_q) const;
 
-    // add bias to lwe b
+     // LWE add LWE mod Q
+     void lwe_add_inplace(LWECipher &lwe_1,LWECipher &lwe_2, const uint64_t &Q);
+
+     // Initialize an LWE ciphertext with zeros
+     void lwe_init_zero(LWECipher &lwe) const;
+
+     // add bias to lwe b
     void lwe_add_b (LWECipher &ilwe, const uint64_t &bias, const uint64_t &Q) const;
 
     // Detect beta range
