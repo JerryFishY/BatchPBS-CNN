@@ -21,6 +21,9 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fopenmp")
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 
+# Generate compile_commands.json for clangd and other tools
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 
 # Adjust the way CMake's find_package function works. This determines the order in which versions of packages are found.
 SET(CMAKE_FIND_PACKAGE_SORT_ORDER NATURAL)

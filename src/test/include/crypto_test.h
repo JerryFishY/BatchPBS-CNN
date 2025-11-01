@@ -1,5 +1,7 @@
 #pragma once
 #include "cryptor.h"
+#include "homo_conv.h"
+#include "homo_relu.h"
 #include <fstream>
 #include <streambuf>
 

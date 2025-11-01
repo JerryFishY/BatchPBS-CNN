@@ -1,6 +1,8 @@
-// #include "crypto_test.h"
 #include "crypto_test.h"
 #include "cryptor.h"
+#include <cmath>
+#include <iomanip>
+#include <algorithm>
 using std::cout;
 using std::endl;
 
@@ -1830,46 +1832,91 @@ void decrypt_test(seal::Cryptor cryptor)
     return;
 }
 
-void HomoConvTest(seal::Cryptor cryptor)
-{
+void HomoConvTest(seal::Cryptor cryptor) {
+
     seal::util::print_example_banner("HomoConv2D Test");
 
-    // 1. Parameters
-    const size_t input_h = 5;
-    const size_t input_w = 5;
+    // 1. Parameters - MNIST-like dataset (28x28 images)
+    const size_t input_h = 28;
+    const size_t input_w = 28;
     const size_t kernel_h = 3;
     const size_t kernel_w = 3;
+    const size_t padding = 0;
     const size_t stride = 1;
-    const size_t output_h = (input_h - kernel_h) / stride + 1;
-    const size_t output_w = (input_w - kernel_w) / stride + 1;
 
+    // Plaintext data width (bits)
+    const size_t plaintext_data_width = 9;  // 2^9 = 512
+    const uint64_t P = (1ULL << plaintext_data_width);
     const uint64_t Q = seal::RLWEParamsLittle::plain_modulus;
-    const uint64_t Delta = std::round((double)Q / (double)512);
+    const uint64_t Delta = std::round((double)Q / (double)(P));
 
-    std::cout << "Input dimensions: " << input_h << "x" << input_w << std::endl;
+    std::cout << "Input dimensions: " << input_h << "x" << input_w << " (MNIST-like)" << std::endl;
     std::cout << "Kernel dimensions: " << kernel_h << "x" << kernel_w << std::endl;
-    std::cout << "Output dimensions: " << output_h << "x" << output_w << std::endl;
+    std::cout << "Plaintext data width: " << plaintext_data_width << " bits (2^" << plaintext_data_width << " = " << (1ULL << plaintext_data_width) << ")" << std::endl;
     std::cout << "LWE Modulus Q: " << Q << std::endl;
     std::cout << "Delta: " << Delta << std::endl;
 
-    // 2. Create input matrix and encrypt it
-    std::vector<uint64_t> input_matrix(input_h * input_w);
+    // 2. Create input matrix and encrypt it (using values 1, -1, 0)
+    std::vector<int64_t> input_matrix(input_h * input_w);
     std::vector<uint64_t> input_matrix_ptxt(input_h * input_w);
     std::vector<seal::LWECipher> input_cts(input_h * input_w);
 
-    std::cout << "\nInput Matrix:" << std::endl;
+    // Generate pattern with values 1, -1, 0
+    std::cout << "\nGenerating input pattern with values 1, -1, 0..." << std::endl;
+    const size_t center_h = input_h / 2;
+    const size_t center_w = input_w / 2;
+    const size_t radius = 8;
+    
     for (size_t i = 0; i < input_h; ++i) {
         for (size_t j = 0; j < input_w; ++j) {
-            // Create a simple test pattern
-            input_matrix[i * input_w + j] = (i * input_w + j) % 7;
-            input_matrix_ptxt[i * input_w + j] = input_matrix[i * input_w + j] * Delta;
+            // Create a circular pattern (simulates digit shape)
+            int di = (int)i - (int)center_h;
+            int dj = (int)j - (int)center_w;
+            double dist = std::sqrt(di * di + dj * dj);
+            
+            // Generate value: 1 for inside circle, -1 for border, 0 for outside
+            int64_t pixel_val = 0;
+            if (dist < radius) {
+                // Inside circle: use 1
+                pixel_val = 1;
+            } else if (dist < radius + 2) {
+                // Border: use -1
+                pixel_val = -1;
+            } else {
+                // Outside: use 0
+                pixel_val = 0;
+            }
+
+            input_matrix[i * input_w + j] = pixel_val;
+            
+            // Encode: value is first reduced mod plaintext_modulus, then multiplied by Delta
+            // Plaintext modulus = 1 << plaintext_data_widtha
+            uint64_t plaintext_modulus = 1ULL << plaintext_data_width;
+            // Convert signed value to unsigned in plaintext space: value mod plaintext_modulus
+            uint64_t plaintext_val;
+            if (pixel_val >= 0) {
+                plaintext_val = static_cast<uint64_t>(pixel_val) % plaintext_modulus;
+            } else {
+                // For negative: -1 mod plaintext_modulus = plaintext_modulus - 1
+                // e.g., -1 mod 512 = 511
+                plaintext_val = (plaintext_modulus + static_cast<int64_t>(pixel_val)) % plaintext_modulus;
+            }
+            // Encode: plaintext_value * Delta mod Q
+            input_matrix_ptxt[i * input_w + j] = (plaintext_val * Delta) % Q;
+        }
+    }
+    
+    std::cout << "Input matrix generated (showing 8x8 sample):" << std::endl;
+    for (size_t i = 0; i < std::min((size_t)8, input_h); ++i) {
+        for (size_t j = 0; j < std::min((size_t)8, input_w); ++j) {
             std::cout << input_matrix[i * input_w + j] << " ";
         }
+        std::cout << "..." << std::endl;
     }
     // Encrypt each element
     cryptor.construct_lwe_conv(input_matrix_ptxt, Q, input_cts);
 
-    // 3. Define expected kernel (matches the hardcoded one in HomoConv)
+    // 3. Define expected kernel
     std::vector<std::vector<uint64_t>> kernel(kernel_h, std::vector<uint64_t>(kernel_w));
     std::cout << "\nKernel:" << std::endl;
     for (size_t i = 0; i < kernel_h; ++i) {
@@ -1879,55 +1926,143 @@ void HomoConvTest(seal::Cryptor cryptor)
         }
         std::cout << std::endl;
     }
-    std::cout<<"input cts size"<<input_cts.size()<<std::endl;
-    std::cout<<"input cts lwe size"<<input_cts[0].size()<<std::endl;
-    // 4. Perform homomorphic convolution
-    std::vector<seal::LWECipher> output_cts;
-    HomoConv(input_cts, output_cts, cryptor, input_h, input_w, kernel_h, kernel_w, stride, kernel);
+    std::cout<<"input cts size "<<input_cts.size()<<std::endl;
+    std::cout<<"input cts lwe size "<<input_cts[0].size()<<std::endl;
 
-    // 5. Compute expected plaintext result
-    std::vector<uint64_t> expected_output(output_h * output_w, 0);
-    std::cout << "\nExpected Plaintext Output:" << std::endl;
+    // 4. Perform homomorphic convolution
+    class HomoConv homo_conv(cryptor, input_h, input_w, kernel_h, kernel_w, stride, padding, kernel);
+    std::vector<seal::LWECipher> output_cts;
+    homo_conv.forward(input_cts, output_cts);
+
+    // 5. Perform homomorphic ReLU
+    HomoReLU homo_relu(cryptor, Q, Delta, P);
+    std::vector<seal::LWECipher> output_cts_relu;
+    homo_relu.forward(output_cts, output_cts_relu);
+
+    // 6. Compute expected result using regular convolution and ReLU
+    // Output size with padding: (input_size + 2*padding - kernel_size) / stride + 1
+    const size_t output_h = (input_h + 2 * padding - kernel_h) / stride + 1;
+    const size_t output_w = (input_w + 2 * padding - kernel_w) / stride + 1;
+    
+    // Regular convolution (handles signed values and padding)
+    std::vector<int64_t> expected_conv_output(output_h * output_w, 0);
     for (size_t i = 0; i < output_h; ++i) {
         for (size_t j = 0; j < output_w; ++j) {
+            int64_t sum = 0;
             for (size_t ki = 0; ki < kernel_h; ++ki) {
                 for (size_t kj = 0; kj < kernel_w; ++kj) {
-                    expected_output[i * output_w + j] += 
-                        input_matrix[(i * stride + ki) * input_w + (j * stride + kj)] * kernel[ki][kj];
+                    // Calculate input position accounting for padding
+                    int64_t input_row = static_cast<int64_t>(i * stride + ki) - static_cast<int64_t>(padding);
+                    int64_t input_col = static_cast<int64_t>(j * stride + kj) - static_cast<int64_t>(padding);
+                    
+                    // If position is outside input (due to padding), treat as 0 (zero-padding)
+                    if (input_row >= 0 && input_row < static_cast<int64_t>(input_h) && 
+                        input_col >= 0 && input_col < static_cast<int64_t>(input_w)) {
+                        sum += input_matrix[input_row * input_w + input_col] * static_cast<int64_t>(kernel[ki][kj]);
+                    }
+                    // else: zero-padding (sum += 0), which is already handled by initializing sum to 0
                 }
             }
-            std::cout << expected_output[i * output_w + j] << " ";
+            expected_conv_output[i * output_w + j] = sum;
         }
-        std::cout << std::endl;
+    }
+    
+    // Regular ReLU: matches homomorphic ReLU implementation
+    // Apply ReLU using plaintext modulus P: values < P/2 are positive (keep), values >= P/2 are negative (set to 0)
+    std::vector<int64_t> expected_final_output(output_h * output_w, 0);
+    for (size_t i = 0; i < output_h * output_w; ++i) {
+        int64_t conv_val = expected_conv_output[i];
+        
+        // Convert to plaintext space: value mod P
+        int64_t plaintext_val;
+        if (conv_val >= 0) {
+            plaintext_val = conv_val % static_cast<int64_t>(P);
+        } else {
+            plaintext_val = (static_cast<int64_t>(P) + conv_val) % static_cast<int64_t>(P);
+        }
+        
+        // Apply ReLU: values < P/2 are positive (keep), values >= P/2 are negative (set to 0)
+        // Result is always non-negative (either kept value or 0)
+        int64_t result = (plaintext_val < static_cast<int64_t>(P / 2)) ? plaintext_val : 0;
+        expected_final_output[i] = result;
     }
 
-    // 6. Decrypt and verify the homomorphic result
-    std::cout << "\nDecrypted Homomorphic Output:" << std::endl;
-    std::cout << "Output size"<< output_cts.size()<<std::endl;
-    std::cout << "LWE size"<< output_cts[0].size()<<std::endl;
+    // 7. Decrypt and verify the homomorphic result
+    std::cout << "\n=== Verification Results ===" << std::endl;
+    std::cout << "Output dimensions: " << output_h << "x" << output_w << std::endl;
+    
+    std::cout << "\nExpected Convolution Output (showing 8x8 sample):" << std::endl;
+    for (size_t i = 0; i < std::min((size_t)8, output_h); ++i) {
+        for (size_t j = 0; j < std::min((size_t)8, output_w); ++j) {
+            std::cout << expected_conv_output[i * output_w + j] << " ";
+        }
+        std::cout << "..." << std::endl;
+    }
+    
+    std::cout << "\nExpected Final Output after ReLU (showing 8x8 sample):" << std::endl;
+    for (size_t i = 0; i < std::min((size_t)8, output_h); ++i) {
+        for (size_t j = 0; j < std::min((size_t)8, output_w); ++j) {
+            std::cout << expected_final_output[i * output_w + j] << " ";
+        }
+        std::cout << "..." << std::endl;
+    }
+    
+    std::cout << "\nHomomorphic Output (after Conv + ReLU, showing 8x8 sample):" << std::endl;
     bool all_correct = true;
+    size_t error_count = 0;
     for (size_t i = 0; i < output_h; ++i) {
         for (size_t j = 0; j < output_w; ++j) {
             uint64_t message_debug = 0;
-            cryptor.lwe_manual_decrypt(output_cts[i * output_w + j], message_debug, true, Q, 65537);
-            uint64_t decrypted_val = std::round((double)message_debug / (double)Delta);
-            std::cout << "decrypted val" <<decrypted_val << " ";
-            std::cout << "expected val" << expected_output[i * output_w + j] << " \n";
-
-            // Check if result matches expected
-            if (decrypted_val != expected_output[i * output_w + j]) {
+            cryptor.lwe_manual_decrypt(output_cts_relu[i * output_w + j], message_debug, true, Q, 65537);
+            
+            // Decode: plaintext_value = round(message_debug / Delta) mod plaintext_modulus
+            // Then convert from unsigned to signed representation
+            uint64_t plaintext_modulus = 1ULL << plaintext_data_width;
+            uint64_t plaintext_val = static_cast<uint64_t>(std::round((double)message_debug / (double)Delta)) % plaintext_modulus;
+            
+            // Convert unsigned plaintext value to signed: values >= plaintext_modulus/2 are negative
+            int64_t decrypted_val;
+            if (plaintext_val >= plaintext_modulus / 2) {
+                // Negative value: e.g., 511 mod 512 represents -1
+                decrypted_val = static_cast<int64_t>(plaintext_val) - static_cast<int64_t>(plaintext_modulus);
+            } else {
+                // Positive value
+                decrypted_val = static_cast<int64_t>(plaintext_val);
+            }
+            
+            // Print sample for first 8x8
+            if (i < 8 && j < 8) {
+                std::cout << decrypted_val << " ";
+            }
+            
+            // Check if result matches expected final output (after ReLU)
+            if (decrypted_val != expected_final_output[i * output_w + j]) {
                 all_correct = false;
+                error_count++;
+                // Print first few errors
+                if (error_count <= 5) {
+                    std::cout << "\n[ERROR at (" << i << "," << j << ")] Expected: " 
+                              << expected_final_output[i * output_w + j] 
+                              << ", Got: " << decrypted_val << std::endl;
+                }
             }
         }
-        std::cout << std::endl;
+        if (i < 8) {
+            std::cout << "..." << std::endl;
+        }
     }
 
-    // 7. Print test result
-    std::cout << "\nTest Result: " << (all_correct ? "PASSED" : "FAILED") << std::endl;
+    // 8. Print test result
+    std::cout << "\n=== Test Result: " << (all_correct ? "PASSED ✓" : "FAILED ✗") << " ===" << std::endl;
     if (!all_correct) {
-        std::cout << "Some decrypted values do not match expected results." << std::endl;
+        std::cout << "Error count: " << error_count << " out of " << (output_h * output_w) << " values do not match." << std::endl;
+        std::cout << "Accuracy: " << std::fixed << std::setprecision(2) 
+                  << (100.0 * (output_h * output_w - error_count) / (output_h * output_w)) << "%" << std::endl;
+    } else {
+        std::cout << "All " << (output_h * output_w) << " values match perfectly!" << std::endl;
     }
 
+    
     return;
 }
 
